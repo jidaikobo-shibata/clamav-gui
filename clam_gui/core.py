@@ -16,6 +16,7 @@ from .retention import DEFAULTS as AUTOMATION_DEFAULTS, validate as validate_aut
 from .execution import ScanBusyError, ScanAlreadyQueued, lane_for, lock_path as default_lock_path
 from .runtime import track_scan
 from .platforms import get_backend
+from .notifications import scheduled_definition_status
 from .settings import Preferences
 from .results import ResultKind, ScanStatus, assess, has_detection, warning_signature, summarize
 from .mailboxes import MAILBOX_NOTE, mailbox_findings, mailbox_guidance
@@ -316,7 +317,7 @@ class Plan:
             lines += ['除外（フォルダー配下すべて）:'] + [str(p) for p in self.excluded_dirs]
         if include_policy:
             lines += ['フィッシング検査: ' + ('有効' if self.phishing else '無効（既存設定を継承）'),
-                  'サイズ上限・暗号化は警告として報告。定義が3日より古ければ停止。',
+                  'サイズ上限・暗号化は警告として報告。',
                   '削除・隔離は行いません。通常ユーザーで検査します。']
         if self.requires_admin:
             lines.append('管理者権限が必要：条件の表示のみ。GUIでの実行は未対応です。')
@@ -368,7 +369,7 @@ def _exclude_pattern(path):
 
 
 def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None, available=None, wait=False, can_start=None,
-         check_definitions=False):
+         scheduled=False):
     plan = target if isinstance(target, Plan) else Plan('フォルダー検査', [Path(target).absolute()], [])
     plan = store.effective_plan(plan)
     cancel = cancel if cancel is not None else threading.Event()
@@ -411,25 +412,6 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
                     raise ScanBusyError('別の検査が実行中です。') from None
                 cancel.wait(.5)
             # Recheck the target after a potentially long wait, before starting ClamAV.
-            definition_note = ''
-            if check_definitions:
-                from .definitions import CHECK_TIMEOUT
-
-                class UpdateCancellation:
-                    def is_set(self):
-                        return cancel.is_set() or running.cancelled() or (can_start is not None and not can_start())
-
-                update_cancel = UpdateCancellation()
-                try:
-                    definition_note, _ = get_backend().updater().update(
-                        cancel=update_cancel, timeout=CHECK_TIMEOUT, scheduled=True, restore_stopped=True)
-                except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                    definition_note = '定義の更新を確認できませんでした。' + str(error)
-                if update_cancel.is_set():
-                    reason = '定義確認中に検査が取り消されたか、予定が変更されました。'
-                    status = ScanStatus(reason, ResultKind.CANCELLED, started_at=started)
-                    store.save(started, plan.describe(), status, reason, profile_id)
-                    return status, reason
             validate_profile(plan)
             started = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
             running.started(started)
@@ -439,8 +421,10 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
             arguments = option_arguments(settings, supported) + limit_arguments(limits, supported)
             command = [binary, '--recursive', '--suppress-ok-results',
                        '--follow-file-symlinks=0', '--follow-dir-symlinks=0',
-                       '--heuristic-alerts=yes', '--alert-exceeds-max=yes',
-                       '--fail-if-cvd-older-than=3']
+                       '--heuristic-alerts=yes', '--alert-exceeds-max=yes']
+            if not scheduled:
+                command.append('--fail-if-cvd-older-than=3')
+            folder = Path('/var/lib/clamav')
             if os.name == 'nt':
                 from .engine import database
                 from .platforms.windows_process import DefinitionLock
@@ -452,6 +436,7 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
                     store.save(started, plan.describe(), status, message, profile_id)
                     return status, message
                 command.append('--database=' + str(folder))
+            definition_note = scheduled_definition_status(folder) if scheduled else ''
             if plan.kind == 'media':
                 command.append('--cross-fs=no')
             command += arguments
@@ -500,7 +485,8 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
                 status += '\n保存ファイル自体は削除せず、メールアプリで確認してください。'
                 output += '\n\n' + mailbox_guidance(findings)
             if definition_note:
-                output += '\n\n--- 検査前の定義確認 ---\n' + definition_note
+                status += '\n' + definition_note
+                output += '\n\n' + definition_note
             output += '\n\n--- この検査で使用した設定 ---\n' + describe_options(settings, supported)
             output += '\n' + describe_limits(limits)
             output += '\n検査上限の警告・ヒューリスティック警告: 有効（固定）\n'

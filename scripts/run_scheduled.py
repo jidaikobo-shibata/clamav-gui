@@ -14,7 +14,7 @@ from clam_gui.results import assess
 from clam_gui.core import Store, scan, record_scan_failure
 from clam_gui.execution import ScanAlreadyQueued
 from clam_gui.schedule import read_schedule
-from clam_gui.notifications import definition_status, scan_notification
+from clam_gui.notifications import scan_notification
 
 
 def main():
@@ -43,7 +43,7 @@ def main():
     output = ''
     try:
         status, output = execute_scan(plan, store, cancel, scanner=scan, profile_id=args.profile,
-                                      wait=True, check_definitions=True, can_start=lambda: read_schedule(store, args.profile).enabled and
+                                      wait=True, scheduled=True, can_start=lambda: read_schedule(store, args.profile).enabled and
                                       dict(store.profiles()).get(args.profile) == plan)
     except ScanAlreadyQueued as error:
         print(str(error))
@@ -56,7 +56,7 @@ def main():
     if getattr(status, 'started_at', None):
         started = datetime.datetime.fromisoformat(status.started_at)
     finished = datetime.datetime.now().astimezone()
-    title, body, urgency = scan_notification(plan.label, status, output, started, finished, get_backend().definition_status() if sys.platform == "win32" else definition_status())
+    title, body, urgency = scan_notification(plan.label, status, output, started, finished)
     print(status)
     try:
         get_backend().notify(title, body, urgency)

@@ -9,7 +9,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
-from ..definitions import AutoUpdateState, CHECK_INTERVAL, CHECK_TIMEOUT, definition_update_label
+from ..definitions import AutoUpdateState, definition_update_label
 from ..engine import database, definitions_present, executable, legacy_database, shared_database, startup_error
 from ..notifications import definition_status
 from .windows_tasks import Scheduler, Task, trigger_for
@@ -55,8 +55,12 @@ class Packages:
         return result.stdout + result.stderr, result.returncode
 
 
+CHECK_INTERVAL = 3600
+LOCK_WAIT_TIMEOUT = 180
+
+
 class Updates:
-    def update(self, cancel=None, progress=None, scheduled=False, timeout=None, **kwargs):
+    def update(self, cancel=None, progress=None, scheduled=False):
         from .windows_process import DefinitionLock, JobProcess
         binary = executable('freshclam')
         if not binary:
@@ -65,19 +69,13 @@ class Updates:
         lock = DefinitionLock(folder, shared=False)
         ready = folder.parent/'gui-definitions-ready'
         marker = folder.parent/'freshclam-success'
-        deadline = time.monotonic() + timeout if timeout is not None else None
-        lock_deadline = deadline or (time.monotonic() + CHECK_TIMEOUT)
-
-        def interrupted():
-            if deadline is not None and time.monotonic() >= deadline:
-                raise TimeoutError('定義更新の待機時間を超えました。')
-            return cancel and cancel.is_set()
+        lock_deadline = time.monotonic() + LOCK_WAIT_TIMEOUT
 
         def acquire(definition_lock):
             while not definition_lock.acquire():
                 if not scheduled:
                     raise ValueError('検査または定義更新が実行中です。終了後に再試行してください。')
-                if interrupted():
+                if cancel and cancel.is_set():
                     return False
                 if time.monotonic() >= lock_deadline:
                     raise TimeoutError('定義更新の待機時間を超えました。')
@@ -87,7 +85,7 @@ class Updates:
         if not acquire(lock):
             return '定義更新を中止しました。', ''
         try:
-            if interrupted():
+            if cancel and cancel.is_set():
                 return '定義更新を中止しました。', ''
             if scheduled and ready.is_file() and marker.is_file() and 0 <= time.time() - marker.stat().st_mtime < CHECK_INTERVAL and definitions_present(folder):
                 return '1時間以内に定義の更新確認が成功しています。', ''
@@ -119,7 +117,7 @@ class Updates:
                     probe.write_bytes(b'ClamAV database load check\n')
                     commands.append([scanner, '--database=' + str(target), '--fail-if-cvd-older-than=3', str(probe)])
                 for cmd in commands:
-                    if interrupted():
+                    if cancel and cancel.is_set():
                         return '定義更新を中止しました。', ''
                     p = JobProcess(cmd, stdout=log, stderr=subprocess.STDOUT)
                     try:
@@ -128,7 +126,7 @@ class Updates:
                                 code = p.wait(0.5)
                                 break
                             except subprocess.TimeoutExpired:
-                                if interrupted():
+                                if cancel and cancel.is_set():
                                     return '定義更新を中止しました。', ''
                     finally:
                         p.terminate()

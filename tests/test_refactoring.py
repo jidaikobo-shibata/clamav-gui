@@ -19,7 +19,7 @@ class ResultContracts(unittest.TestCase):
         self.assertTrue(assess(status).clean)
         self.assertTrue(assess(status + '\nextra explanation').clean)
         now = datetime.datetime.now()
-        title, body, urgency = scan_notification('test', status, '', now, now, '')
+        title, body, urgency = scan_notification('test', status, '', now, now)
         self.assertEqual(urgency, 'normal')
         self.assertIn('Completed successfully', body)
 

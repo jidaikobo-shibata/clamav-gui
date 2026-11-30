@@ -21,7 +21,30 @@ def definition_status(directory=Path('/var/lib/clamav'), now=None):
         return '定義ファイル：状態を確認できませんでした'
 
 
-def scan_notification(label, status, output, started, finished, definitions):
+def scheduled_definition_status(directory, now=None):
+    # Daily CVD/CLD headers record the build time even when the file was copied.
+    versions = []
+    for name in ('daily.cvd', 'daily.cld'):
+        try:
+            with (Path(directory) / name).open('rb') as stream:
+                fields = stream.read(512).rstrip(b' \x00').split(b':')
+            if len(fields) >= 9 and fields[0] == b'ClamAV-VDB':
+                version, stamp = int(fields[2]), int(fields[8])
+                if stamp > 0:
+                    versions.append((version, datetime.datetime.fromtimestamp(stamp).astimezone()))
+        except (OSError, ValueError, OverflowError):
+            continue
+    if not versions:
+        return '定義ファイル：作成日時を確認できませんでした'
+    created = max(versions)[1]
+    now = now or datetime.datetime.now().astimezone()
+    if now.timestamp() - created.timestamp() > 3 * 86400:
+        return (f'警告：ウイルス定義の作成から3日を超えています（{created:%Y/%m/%d %H:%M}）。'
+                '現在の定義で検査を続けます。FreshClamの更新状況を確認してください。')
+    return f'定義ファイル：正常（作成日時 {created:%Y/%m/%d %H:%M}）'
+
+
+def scan_notification(label, status, output, started, finished):
     clean = assess(status, output).clean
     if clean:
         title, urgency = 'ClamAV 検査完了', 'normal'
@@ -38,7 +61,7 @@ def scan_notification(label, status, output, started, finished, definitions):
     minutes, seconds = divmod(rest, 60)
     versions = re.findall(r'^Engine version:\s*(.+)$', output, re.M)
     body = (f'検査プラン：{label}\n{status}\n完了：{finished:%Y/%m/%d %H:%M:%S}\n'
-            f'検査ファイル数：{files}\n所要時間：{hours}時間{minutes}分{seconds}秒\n{definitions}')
+            f'検査ファイル数：{files}\n所要時間：{hours}時間{minutes}分{seconds}秒')
     if versions:
         body += '\nClamAV：' + versions[-1]
     if not clean:
