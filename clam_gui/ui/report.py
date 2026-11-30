@@ -1,4 +1,5 @@
 """Progressive disclosure for scan results; large raw buffers are loaded on demand."""
+import sqlite3
 from gi.repository import GLib, Gtk, Pango
 from ..report_text import report_text, group_text
 from ..report import build_report
@@ -98,6 +99,8 @@ class ReportPane(Gtk.Box):
         self.append(self.copy_notice)
         self.append(self.label(report.title, 'title-2'))
         self.append(self.label(report.description))
+        if self.store is not None and entry.can_review_warnings():
+            self.review_controls(entry)
         self.append(self.label('次の対応', 'heading'))
         self.append(self.label(report.action))
         grid = Gtk.Grid(column_spacing=18, row_spacing=8)
@@ -137,6 +140,28 @@ class ReportPane(Gtk.Box):
             box.append(scroll)
             return box
         self.raw_expander = self.details('保持した詳細ログ', raw_details)
+
+    def review_controls(self, entry):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        label = self.label('')
+        button = Gtk.Button(halign=Gtk.Align.START)
+        box.append(label)
+        box.append(button)
+        self.append(box)
+        def refresh(reviewed=None):
+            try:
+                stamp = self.store.review_timestamp(entry, reviewed=reviewed)
+            except (ValueError, OSError, sqlite3.Error) as error:
+                label.set_text('確認状況を保存・取得できませんでした：' + str(error))
+                return
+            label.set_text(('警告確認済み：' + stamp.replace('T', ' ') if stamp else '警告未確認')
+                           + '\nこの記録のみの確認状況です。検査結果・今後の通知は変わりません。')
+            button.set_label('確認済みを解除' if stamp else '警告を確認済みにする')
+            button.reviewed = bool(stamp)
+            button.set_sensitive(True)
+        button.set_sensitive(False)
+        button.connect('clicked', lambda widget: refresh(not widget.reviewed))
+        refresh()
 
     def group(self, group, expanded=False):
         def fill():

@@ -74,6 +74,12 @@ class Store:
                        '(token TEXT PRIMARY KEY, phase TEXT NOT NULL, lane TEXT NOT NULL)')
             db.execute('CREATE TABLE IF NOT EXISTS preferences '
                        '(key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS scan_reviews '
+                       '(scan_id INTEGER PRIMARY KEY, reviewed_at TEXT NOT NULL)')
+            for operation in ('DELETE', 'UPDATE'):
+                db.execute(f'CREATE TRIGGER IF NOT EXISTS scans_review_{operation.lower()} '
+                           f'AFTER {operation} ON scans BEGIN '
+                           'DELETE FROM scan_reviews WHERE scan_id=OLD.rowid; END')
             db.execute('CREATE INDEX IF NOT EXISTS scans_profile ON scans(profile_id)')
             db.execute('CREATE UNIQUE INDEX IF NOT EXISTS scans_notification_token ON scans(notification_token) WHERE notification_token IS NOT NULL')
             db.execute('CREATE INDEX IF NOT EXISTS scans_legacy_target ON scans(target) WHERE profile_id IS NULL')
@@ -128,6 +134,26 @@ class Store:
         values.update(self.preferences.get('automation', {}, db=db))
         validate_automation(values)
         return values
+
+    def review_timestamp(self, entry, *, reviewed=None):
+        """Record review of this exact historical result, never its future scans."""
+        with self.connect() as db:
+            if reviewed is not None:
+                db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT rowid,started,completed_at,detected,target,status,output,result_kind FROM scans WHERE rowid=?',
+                             (entry.id,)).fetchone()
+            if row is None or HistoryEntry(*row) != entry:
+                raise ValueError('履歴が変更または整理されています。再読み込みしてください。')
+            if reviewed is not None:
+                if reviewed:
+                    if not HistoryEntry(*row).can_review_warnings():
+                        raise ValueError('この検査結果は警告の確認記録の対象外です。')
+                    stamp = datetime.datetime.now().astimezone().isoformat(timespec='seconds')
+                    db.execute('INSERT OR IGNORE INTO scan_reviews VALUES (?,?)', (entry.id, stamp))
+                else:
+                    db.execute('DELETE FROM scan_reviews WHERE scan_id=?', (entry.id,))
+            result = db.execute('SELECT reviewed_at FROM scan_reviews WHERE scan_id=?', (entry.id,)).fetchone()
+            return result[0] if result else None
 
     def set_automation_settings(self, values):
         validate_automation(values)
@@ -412,6 +438,13 @@ class HistoryEntry:
         if self.is_detected():
             return False
         return self.uncertain if self.uncertain is not None else detection_uncertain(self.output, self.status)
+
+    def can_review_warnings(self):
+        return (not self.is_detected() and not self.is_uncertain()
+                and not output_was_truncated(self.output)
+                and assess(self.status, self.output, kind=self.result_kind,
+                           detected=self.detected).kind in (ResultKind.WARNING, ResultKind.INCOMPLETE)
+                and any(warning_signature(line) for line in self.output.splitlines()))
 
     def attention_label(self):
         if self.is_detected():
