@@ -44,19 +44,20 @@ def arguments(request):
     settings, limits = request['options'], request['limits']
     if not isinstance(settings, dict) or not set(settings) <= BOOL_KEYS or any(type(v) is not bool for v in settings.values()):
         raise ValueError('許可されていない検査オプションです。')
-    if not isinstance(limits, dict) or set(limits) != {'max-filesize', 'max-scansize'}:
+    size_keys = {'max-filesize', 'max-scansize'}
+    if not isinstance(limits, dict) or not size_keys <= set(limits) <= size_keys | {'max-files'}:
         raise ValueError('サイズ上限の形式が不正です。')
-    for value in limits.values():
-        if value is not None and (type(value) is not int or not 1 <= value <= 2047):
+    for key, value in limits.items():
+        if value is not None and (type(value) is not int or not 1 <= value <= (100000 if key == 'max-files' else 2047)):
             raise ValueError('サイズ上限が不正です。')
-    if all(v is not None for v in limits.values()) and limits['max-scansize'] < limits['max-filesize']:
+    if all(limits[key] is not None for key in size_keys) and limits['max-scansize'] < limits['max-filesize']:
         raise ValueError('展開後の合計上限が小さすぎます。')
     args = ['/usr/bin/clamscan', '--recursive', '--suppress-ok-results',
         '--follow-file-symlinks=0', '--follow-dir-symlinks=0', '--cross-fs=no',
         '--heuristic-alerts=yes', '--alert-exceeds-max=yes',
         '--database=/var/lib/clamav']
     args += ['--' + k + '=' + ('yes' if settings[k] else 'no') for k in sorted(settings)]
-    args += [f'--{k}={v}M' for k, v in limits.items() if v is not None]
+    args += [f'--{k}={v}' + ('' if k == 'max-files' else 'M') for k, v in limits.items() if v is not None]
     args += ['--exclude=^' + re.escape(p) + '$' for p in excludes]
     args += ['--exclude-dir=^' + re.escape(os.path.normpath(p)) + r'(/|$)' for p in [*SPECIAL, *excluded_dirs]]
     return args + ['--', *targets]

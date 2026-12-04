@@ -82,18 +82,22 @@ def describe_options(settings, supported):
 LIMITS = {
     'max-filesize': ('1ファイルの上限', '1つのファイルを検査するサイズの上限です。'),
     'max-scansize': ('展開後の合計上限', '圧縮ファイルなど1つのコンテナーを展開して調べる合計の上限です。'),
+    'max-files': ('展開ファイル数の上限', '1つのコンテナー内で検査するファイル数の上限です。'),
 }
 
 
 APP_LIMITS = {'max-filesize': 256, 'max-scansize': 256}
+ENGINE_LIMITS = {'max-filesize': 100, 'max-scansize': 400, 'max-files': 10000}
+LIMIT_MAXIMUMS = {'max-filesize': 2047, 'max-scansize': 2047, 'max-files': 100000}
+LIMIT_UNITS = {'max-filesize': 'MiB', 'max-scansize': 'MiB', 'max-files': '件'}
 
 def validate_limits(limits):
-    if set(limits) != set(LIMITS):
-        raise ValueError('サイズ上限の項目が不正です。')
+    if not isinstance(limits, dict) or not set(APP_LIMITS) <= set(limits) <= set(LIMITS):
+        raise ValueError('検査上限の項目が不正です。')
     for key, value in limits.items():
-        if value is not None and (type(value) is not int or not 1 <= value <= 2047):
-            raise ValueError(LIMITS[key][0] + 'は1〜2047 MiBで指定してください。')
-    if all(value is not None for value in limits.values()) and limits['max-scansize'] < limits['max-filesize']:
+        if value is not None and (type(value) is not int or not 1 <= value <= LIMIT_MAXIMUMS[key]):
+            raise ValueError(f'{LIMITS[key][0]}は1〜{LIMIT_MAXIMUMS[key]} {LIMIT_UNITS[key]}で指定してください。')
+    if all(limits[key] is not None for key in APP_LIMITS) and limits['max-scansize'] < limits['max-filesize']:
         raise ValueError('展開後の合計上限は、1ファイルの上限以上にしてください。')
 
 
@@ -104,10 +108,10 @@ def limit_arguments(limits, supported):
         if value is not None:
             if key not in supported:
                 raise ValueError('このClamAVは「' + LIMITS[key][0] + '」の指定に対応していません。')
-            result.append(f'--{key}={value}M')
+            result.append(f'--{key}={value}' + ('' if key == 'max-files' else 'M'))
     return result
 
 
 def describe_limits(limits):
-    return '\n'.join(label + ': ' + ((f'{limits[key]} MiB' + ('（アプリ標準）' if limits[key] == APP_LIMITS[key] else '')) if limits[key] is not None else 'ClamAV標準（引数省略）')
+    return '\n'.join(label + ': ' + ((f'{limits[key]} {LIMIT_UNITS[key]}' + ('（アプリ標準）' if limits[key] == APP_LIMITS.get(key) else '')) if limits.get(key) is not None else 'ClamAV標準（引数省略）')
                      for key, (label, _) in LIMITS.items())

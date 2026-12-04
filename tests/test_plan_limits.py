@@ -49,7 +49,7 @@ class PlanLimitTests(unittest.TestCase):
         scanner.chmod(0o700)
         target = self.root/'document'
         target.write_text('test')
-        self.plan.limits = {'max-filesize': 512, 'max-scansize': 1024}
+        self.plan.limits = {'max-filesize': 512, 'max-scansize': 1024, 'max-files': 20000}
         with patch('clam_gui.core.executable', return_value=str(scanner)), patch('clam_gui.core.supported_options', return_value=set(DEFAULTS)|set(LIMITS)):
             for event in (False, True):
                 self.plan.kind = 'watch' if event else 'scheduled'
@@ -57,5 +57,15 @@ class PlanLimitTests(unittest.TestCase):
                 _, output = scan(self.plan, self.store, lock_path=self.root/"scan.lock", **kwargs)
                 self.assertIn('--max-filesize=512M', output)
                 self.assertIn('--max-scansize=1024M', output)
+                self.assertIn('--max-files=20000', output)
+                self.assertIn('展開ファイル数の上限: 20000 件', output)
                 self.assertIn('1ファイルの上限: 512 MiB', output)
                 self.assertIn('展開後の合計上限: 1024 MiB', output)
+
+    def test_file_count_inheritance_and_override(self):
+        limits = {'max-filesize': 256, 'max-scansize': 512, 'max-files': 20000}
+        self.store.set_scan_preferences(DEFAULTS, limits)
+        self.assertEqual(self.store.effective_limits(self.plan), limits)
+        self.plan.limits = dict(limits, **{'max-files': 30000})
+        key = self.store.save_profile(self.plan)
+        self.assertEqual(self.store.effective_limits(dict(self.store.profiles())[key]), self.plan.limits)

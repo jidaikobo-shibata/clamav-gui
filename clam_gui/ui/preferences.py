@@ -6,7 +6,7 @@ from ..engine import executable
 from gi.repository import GLib, Gtk
 from ..core import engine_status
 from ..jobs import start_worker
-from ..options import OPTIONS, supported_options, standard_defaults, option_arguments, LIMITS, APP_LIMITS, limit_arguments
+from ..options import OPTIONS, supported_options, standard_defaults, option_arguments, LIMITS, APP_LIMITS, ENGINE_LIMITS, LIMIT_MAXIMUMS, LIMIT_UNITS, limit_arguments
 from ..retention import validate as validate_automation
 from ..background import enabled as background_enabled, heartbeat
 
@@ -118,21 +118,21 @@ class PreferencesWindow:
         limit_controls = {}
         limit_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16,
                             margin_top=12, margin_bottom=12, margin_start=12, margin_end=12)
-        pages.append_page(limit_page, Gtk.Label(label='サイズ上限'))
-        engine_limits = {'max-filesize': 100, 'max-scansize': 400}
+        pages.append_page(limit_page, Gtk.Label(label='検査上限'))
+        engine_limits = ENGINE_LIMITS
         for key, (label, _explanation) in LIMITS.items():
             limit_page.append(Gtk.Label(label=label, xalign=0))
             row_limits = Gtk.Box(spacing=8)
-            spin = Gtk.SpinButton.new_with_range(1, 2047, 1)
-            spin.set_value(limit_values[key] if limit_values[key] is not None else APP_LIMITS[key])
+            spin = Gtk.SpinButton.new_with_range(1, LIMIT_MAXIMUMS[key], 1)
+            spin.set_value(limit_values.get(key) or APP_LIMITS.get(key, engine_limits[key]))
             spin.set_numeric(True)
-            spin.update_property([Gtk.AccessibleProperty.LABEL], [label + '（MiB）'])
+            spin.update_property([Gtk.AccessibleProperty.LABEL], [label + '（' + LIMIT_UNITS[key] + '）'])
             spin.set_sensitive(False)
-            reference = Gtk.Label(label=f'（ClamAV標準は{engine_limits[key]} MiB）')
+            reference = Gtk.Label(label=f'（ClamAV標準は{engine_limits[key]} {LIMIT_UNITS[key]}）')
             reference.add_css_class('caption')
             reference.add_css_class('dim-label')
             row_limits.append(spin)
-            row_limits.append(Gtk.Label(label='MiB'))
+            row_limits.append(Gtk.Label(label=LIMIT_UNITS[key]))
             row_limits.append(reference)
             limit_page.append(row_limits)
             limit_controls[key] = spin
@@ -159,7 +159,8 @@ class PreferencesWindow:
             try:
                 values = {key: control.get_active() for key, control in controls.items()}
                 option_arguments(values, supported)
-                limits = {key: spin.get_value_as_int() for key, spin in limit_controls.items()}
+                limits = {key: spin.get_value_as_int() for key, spin in limit_controls.items()
+                          if key != 'max-files' or spin.get_value_as_int() != engine_limits[key] or limit_values.get(key) is not None}
                 limit_arguments(limits, supported)
                 automation = read_automation()
                 validate_automation(automation)

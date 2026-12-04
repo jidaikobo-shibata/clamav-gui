@@ -44,6 +44,15 @@ class AdminScanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             arguments(request)
 
+    def test_broker_accepts_bounded_container_file_count(self):
+        request = deepcopy(self.request)
+        request['limits']['max-files'] = 20000
+        self.assertIn('--max-files=20000', arguments(request))
+        for value in (0, 100001, True, '20000'):
+            request['limits']['max-files'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                arguments(request)
+
     def test_sandbox_has_read_only_root_network_isolation_and_read_cap_only(self):
         args = sandbox(arguments(self.request), '/var/tmp/private', 7)
         self.assertEqual(args[:4], ['/usr/bin/bwrap', '--ro-bind', '/', '/'])

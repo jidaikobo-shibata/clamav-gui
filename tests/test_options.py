@@ -110,3 +110,14 @@ class SizeLimitTests(unittest.TestCase):
         self.assertEqual(limit_arguments({'max-filesize': 256, 'max-scansize': 512},
                                         {'max-filesize', 'max-scansize'}),
                          ['--max-filesize=256M', '--max-scansize=512M'])
+
+    def test_container_file_count_is_a_bounded_integer_not_a_size(self):
+        from clam_gui.options import limit_arguments, validate_limits, describe_limits
+        limits = {'max-filesize': 768, 'max-scansize': 768, 'max-files': 20000}
+        self.assertIn('--max-files=20000', limit_arguments(limits, set(limits)))
+        self.assertIn('展開ファイル数の上限: 20000 件', describe_limits(limits))
+        with self.assertRaises(ValueError):
+            limit_arguments(limits, {'max-filesize', 'max-scansize'})
+        for value in (0, -1, 100001, True, '20000', 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_limits(dict(limits, **{'max-files': value}))

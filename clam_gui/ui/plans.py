@@ -6,7 +6,7 @@ from pathlib import Path
 import threading
 from gi.repository import GLib, Gtk, Gdk
 from ..core import Plan
-from ..options import LIMITS, APP_LIMITS
+from ..options import LIMITS, APP_LIMITS, ENGINE_LIMITS, LIMIT_MAXIMUMS, LIMIT_UNITS
 from ..known_locations import trash_folder, location_label
 from ..plan_exclusions import exclusion_state
 from ..jobs import start_worker
@@ -248,18 +248,19 @@ class PlanEditor:
         kind_changed()
         state = {'running': False}
         editor.connect('close-request', lambda _: state['running'])
-        inherited = Gtk.CheckButton(label='環境設定のサイズ上限を使う', active=plan.limits is None)
+        inherited = Gtk.CheckButton(label='環境設定の検査上限を使う', active=plan.limits is None)
         box.append(inherited)
         limit_fields = {}
         selected_limits = self.store.effective_limits(plan)
         for limit_key, (title, _) in LIMITS.items():
             row = Gtk.Box(spacing=8)
             row.append(Gtk.Label(label=title, xalign=0, hexpand=True))
-            spin = Gtk.SpinButton.new_with_range(1, 2047, 1)
-            spin.set_value(selected_limits[limit_key] or APP_LIMITS[limit_key])
+            spin = Gtk.SpinButton.new_with_range(1, LIMIT_MAXIMUMS[limit_key], 1)
+            spin.set_value(selected_limits.get(limit_key) or APP_LIMITS.get(limit_key, ENGINE_LIMITS[limit_key]))
+            spin.set_numeric(True)
             spin.update_property([Gtk.AccessibleProperty.LABEL], [title])
             row.append(spin)
-            row.append(Gtk.Label(label='MiB'))
+            row.append(Gtk.Label(label=LIMIT_UNITS[limit_key]))
             limit_fields[limit_key] = spin
             box.append(row)
         def update_limits(*_):
@@ -281,7 +282,8 @@ class PlanEditor:
                            [p for p, directory in exclusions if directory],
                            plan.requires_admin and not (normal_user and normal_user.get_active()),
                            'watch' if kind.get_selected() == 1 else 'scheduled', recursive.get_active(),
-                           None if inherited.get_active() else {k: v.get_value_as_int() for k, v in limit_fields.items()})
+                           None if inherited.get_active() else {k: v.get_value_as_int() for k, v in limit_fields.items()
+                               if k != 'max-files' or v.get_value_as_int() != ENGINE_LIMITS[k] or selected_limits.get(k) is not None})
                 validate_profile(new)
                 schedule = (replace(saved_schedule, enabled=watch_enabled.get_active())
                             if new.kind == 'watch' else read_fields())
