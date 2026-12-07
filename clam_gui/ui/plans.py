@@ -283,7 +283,7 @@ class PlanEditor:
                            plan.requires_admin and not (normal_user and normal_user.get_active()),
                            'watch' if kind.get_selected() == 1 else 'scheduled', recursive.get_active(),
                            None if inherited.get_active() else {k: v.get_value_as_int() for k, v in limit_fields.items()
-                               if k != 'max-files' or v.get_value_as_int() != ENGINE_LIMITS[k] or selected_limits.get(k) is not None})
+                               if k in APP_LIMITS or v.get_value_as_int() != ENGINE_LIMITS[k] or selected_limits.get(k) is not None})
                 validate_profile(new)
                 schedule = (replace(saved_schedule, enabled=watch_enabled.get_active())
                             if new.kind == 'watch' else read_fields())

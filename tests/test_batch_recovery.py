@@ -44,6 +44,7 @@ class BatchRecoveryTests(unittest.TestCase):
         self.scanner.side_effect=self.disappear
         self.finish_job()
         self.assertTrue(self.results[0][1].retry_files)
+        self.assertIn('検査開始前に消失（未検査）', self.results[0][2])
         self.assertFalse(self.results[0][1].assessment.completed)
         self.assertEqual(set(self.engine.queue.pending),{('p',str(self.survivor))})
         self.assertFalse(self.engine.queue.completed)
@@ -56,6 +57,14 @@ class BatchRecoveryTests(unittest.TestCase):
         self.assertEqual(self.scanner.call_args.kwargs['files'],[str(self.survivor)])
         self.assertIn(('p',str(self.survivor)),self.engine.queue.completed)
         self.assertFalse(self.engine.queue.pending)
+
+    def test_disappearance_in_queue_is_recorded_without_losing_survivor(self):
+        self.gone.unlink()
+        self.scanner.return_value=(ScanStatus('検査完了',ResultKind.CLEAN),'synthetic scan')
+        self.finish_job()
+        self.assertEqual(self.scanner.call_args.kwargs['files'], [str(self.survivor)])
+        self.assertEqual(self.results[0][1].assessment.kind, ResultKind.INCOMPLETE)
+        self.assertIn('検査開始前に消失（未検査）', self.results[0][2])
 
     def test_all_removed_files_stop_without_retry_loop(self):
         def disappear_all(plan,store,cancel,**kwargs):

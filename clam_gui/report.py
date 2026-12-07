@@ -41,6 +41,7 @@ GROUPS={
     'scan_size':('展開後の合計サイズ上限','圧縮ファイルなどの展開後の合計サイズ上限を確認してください。'),
     'files':('展開ファイル数の上限','圧縮ファイルなどに含まれるファイル数と検査上限を確認してください。'),
     'depth':('展開の深さの上限','多重に圧縮された対象か確認し、必要に応じて個別に検査してください。'),
+    'time':('検査時間の上限','検査時間の上限に達しました。必要に応じて個別に再検査してください。'),
     'limits':('その他の検査上限','詳細ログにある上限の種類を確認してください。'),
     'encrypted':('暗号化されている対象','必要な対象か確認し、内容を検査できる状態にして再検査してください。'),
     'macros':('マクロの警告','マクロが必要な文書か、入手元と用途を確認してください。'),
@@ -50,6 +51,7 @@ GROUPS={
     'engine':('ClamAV本体のエラー','エラーに記載された定義ファイル・設定・読み取り権限などを確認してから再検査してください。'),
     'permission':('権限不足','対象ファイルの読み取り権限や保存場所を確認してください。'),
     'missing':('検査中に消失した対象','一時ファイルなら更新中の可能性があります。必要な対象が残っていれば再検査してください。'),
+    'missing_before':('検査開始前に消失した対象（未検査）','検査できていません。必要な対象が再出現したら検査してください。'),
     'directory':('ディレクトリを開けない','対象ディレクトリの参照権限・保存場所・メディアの接続状態を確認してください。'),
     'read':('読み取り失敗','ファイルやメディアが利用できるか確認してください。'),
     'error':('その他の検査エラー','ClamAVの報告内容を確認してください。この分類だけで脅威の検出とは判断できません。'),
@@ -58,7 +60,7 @@ GROUPS={
 
 
 def _warning_group(signature):
-    limits={'MaxFileSize':'size','MaxScanSize':'scan_size','MaxFiles':'files','MaxRecursion':'depth'}
+    limits={'MaxFileSize':'size','MaxScanSize':'scan_size','MaxFiles':'files','MaxRecursion':'depth','MaxScanTime':'time'}
     if signature.startswith('Heuristics.Limits.Exceeded.'):
         return limits.get(signature.rpartition('.')[2],'limits')
     if signature.startswith('Heuristics.Encrypted.'):return 'encrypted'
@@ -97,6 +99,11 @@ def build_report(entry, *, preview_limit=PREVIEW_LIMIT):
             key=_warning_group(signature)
         else:
             path,separator,reason=line.rpartition(': ')
+            if separator and reason == '検査開始前に消失（未検査）':
+                counts['missing_before']+=1
+                if preview_limit is None or len(examples['missing_before'])<preview_limit:
+                    examples['missing_before'].append(Finding(path,reason))
+                continue
             if separator and reason in ('Empty file','Symbolic link') and (path.startswith(('/', '\\')) or re.match(r'^[A-Za-z]:[\\/]',path)):
                 skips[reason]+=1
                 continue
@@ -106,7 +113,7 @@ def build_report(entry, *, preview_limit=PREVIEW_LIMIT):
                 counts[key]+=1
                 if preview_limit is None or len(examples[key])<preview_limit:examples[key].append(finding)
                 continue
-            plain_path_error=(separator and reason in ('Access denied','Permission denied',"Can't open directory.")
+            plain_path_error=(separator and reason in ('Access denied','Permission denied',"Can't open directory.",'No such file or directory')
                               and (path.startswith(('/', '\\')) or re.match(r'^[A-Za-z]:[\\/]',path)))
             if line.endswith(' ERROR') or line.startswith('ERROR:') or plain_path_error:
                 error_lines+=1;key=_error_group(reason if separator else line)

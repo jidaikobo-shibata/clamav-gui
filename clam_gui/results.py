@@ -108,7 +108,9 @@ def summarize(code, output, cancelled=False):
     warnings = [line for line in found if warning_signature(line)]
     threats = [line for line in found if line not in warnings]
     errors = total('Total errors')
-    incomplete = code not in (0, 1) or errors > 0 or 'WARNING:' in output or 'ERROR' in output
+    incomplete = (code not in (0, 1) or errors > 0 or 'WARNING:' in output or 'ERROR' in output
+                  or any(line.endswith((': No such file or directory', ': Permission denied', ': Access denied',
+                                        ": Can't open directory.")) for line in output.splitlines()))
     uncertain = not threats and detection_uncertain(output)
     detected = bool(threats) or (total('Infected files') > 0 and not warnings and not uncertain)
     if cancelled:

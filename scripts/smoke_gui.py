@@ -485,16 +485,17 @@ def check():
     editor = next(w for w in Gtk.Window.list_toplevels() if w.get_title() == '検査プランの設定')
     assert any(w.get_text() == 'フォルダー: ごみ箱' for w in descendants(editor) if isinstance(w, Gtk.Label))
     inherited = next(w for w in descendants(editor) if isinstance(w, Gtk.CheckButton) and w.get_label() == '環境設定の検査上限を使う')
-    limits = [w for w in descendants(editor) if isinstance(w, Gtk.SpinButton) and w.get_accessible_role() == Gtk.AccessibleRole.SPIN_BUTTON and isinstance(w.get_parent().get_last_child(), Gtk.Label) and w.get_parent().get_last_child().get_text() in ('MiB', '件')]
-    assert inherited.get_active() and len(limits) == 3
+    limits = [w for w in descendants(editor) if isinstance(w, Gtk.SpinButton) and w.get_accessible_role() == Gtk.AccessibleRole.SPIN_BUTTON and isinstance(w.get_parent().get_last_child(), Gtk.Label) and w.get_parent().get_last_child().get_text() in ('MiB', '件', '秒')]
+    assert inherited.get_active() and len(limits) == 4
     assert all(not w.get_sensitive() for w in limits)
     inherited.set_active(False)
     assert all(w.get_sensitive() for w in limits)
     limits[0].set_value(512)
     limits[1].set_value(1024)
     limits[2].set_value(20000)
+    limits[3].set_value(180)
     next(w for w in descendants(editor) if isinstance(w, Gtk.Button) and w.get_label() == '保存').emit('clicked')
-    assert dict(app.store.profiles())[trash_key].limits == {'max-filesize': 512, 'max-scansize': 1024, 'max-files': 20000}
+    assert dict(app.store.profiles())[trash_key].limits == {'max-filesize': 512, 'max-scansize': 1024, 'max-files': 20000, 'max-scantime': 180}
     editor.destroy()
     app.store.delete_profile(trash_key)
     with app.store.connect() as db:
@@ -1074,21 +1075,22 @@ def check():
         assert not any(isinstance(w, Gtk.Button) and '常駐監視' in (w.get_label() or '') for w in widgets)
         assert any(isinstance(w, Gtk.Label) and 'ログアウト中は停止' in w.get_text() for w in widgets)
         spins = [w for w in widgets if isinstance(w, Gtk.SpinButton) and w.get_parent().get_first_child() == w]
-        assert len(spins) == 3
-        assert [spin.get_value_as_int() for spin in spins] == [256, 256, 10000]
+        assert len(spins) == 4
+        assert [spin.get_value_as_int() for spin in spins] == [256, 256, 10000, 120]
         assert not any(w.get_label() == 'ClamAV標準値を使う' for w in checks)
         assert not any(isinstance(w, Gtk.Button) and w.get_label() == 'サイズ上限をアプリ標準に戻す' for w in widgets)
         references = [w for w in widgets if isinstance(w, Gtk.Label) and w.get_text().startswith('（ClamAV標準は')]
-        assert {w.get_text() for w in references} == {'（ClamAV標準は100 MiB）', '（ClamAV標準は400 MiB）', '（ClamAV標準は10000 件）'}
+        assert {w.get_text() for w in references} == {'（ClamAV標準は100 MiB）', '（ClamAV標準は400 MiB）', '（ClamAV標準は10000 件）', '（ClamAV標準は120 秒）'}
         assert all(w.has_css_class('caption') for w in references)
         spins[0].set_value(256)
         spins[1].set_value(512)
         spins[2].set_value(20000)
+        spins[3].set_value(180)
         save.emit('clicked')
-        assert app.store.scan_limits() == {'max-filesize': 256, 'max-scansize': 512, 'max-files': 20000}
+        assert app.store.scan_limits() == {'max-filesize': 256, 'max-scansize': 512, 'max-files': 20000, 'max-scantime': 180}
         reset = next(w for w in widgets if isinstance(w, Gtk.Button) and w.get_label() == 'ClamAV標準に戻す')
         reset.emit('clicked')
-        assert [spin.get_value_as_int() for spin in spins] == [100, 400, 10000]
+        assert [spin.get_value_as_int() for spin in spins] == [100, 400, 10000, 120]
         assert app.store.scan_limits()['max-filesize'] == 256
         preferences[0].destroy()
         from clam_gui.packages import PackagePlan, PACKAGES

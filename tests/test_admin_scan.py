@@ -53,6 +53,15 @@ class AdminScanTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 arguments(request)
 
+    def test_broker_converts_bounded_scan_time(self):
+        request = deepcopy(self.request)
+        request['limits']['max-scantime'] = 180
+        self.assertIn('--max-scantime=180000', arguments(request))
+        for value in (0, 601, True, '180'):
+            request['limits']['max-scantime'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                arguments(request)
+
     def test_sandbox_has_read_only_root_network_isolation_and_read_cap_only(self):
         args = sandbox(arguments(self.request), '/var/tmp/private', 7)
         self.assertEqual(args[:4], ['/usr/bin/bwrap', '--ro-bind', '/', '/'])

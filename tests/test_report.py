@@ -9,6 +9,17 @@ def entry(output, status='検査不完了', detected=0, kind='incomplete'):
 
 
 class ReportTests(unittest.TestCase):
+    def test_scan_time_and_missing_files_are_distinct(self):
+        from clam_gui.results import summarize, ResultKind
+        output = ('/example/slow: Heuristics.Limits.Exceeded.MaxScanTime FOUND\n'
+                  '/example/gone: No such file or directory\n'
+                  '/example/before: 検査開始前に消失（未検査）\n')
+        report = build_report(entry(output))
+        self.assertEqual([group.title for group in report.groups],
+                         ['検査時間の上限', '検査中に消失した対象', '検査開始前に消失した対象（未検査）'])
+        self.assertEqual(summarize(0, '/example/gone: No such file or directory\n').assessment.kind,
+                         ResultKind.INCOMPLETE)
+
     def test_truncated_old_log_does_not_reclassify_warning_as_threat(self):
         output = '出力が大きいため末尾のみ保存しています。\n'
         output += '/example/large: Heuristics.Limits.Exceeded.MaxFileSize FOUND\n' * 123

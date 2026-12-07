@@ -121,3 +121,12 @@ class SizeLimitTests(unittest.TestCase):
         for value in (0, -1, 100001, True, '20000', 1.5):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 validate_limits(dict(limits, **{'max-files': value}))
+
+    def test_scan_time_converts_seconds_to_milliseconds(self):
+        from clam_gui.options import limit_arguments, validate_limits, describe_limits
+        limits = {'max-filesize': 768, 'max-scansize': 768, 'max-scantime': 180}
+        self.assertIn('--max-scantime=180000', limit_arguments(limits, set(limits)))
+        self.assertIn('検査時間の上限: 180 秒', describe_limits(limits))
+        for value in (0, -1, 601, True, '180', 1.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                validate_limits(dict(limits, **{'max-scantime': value}))

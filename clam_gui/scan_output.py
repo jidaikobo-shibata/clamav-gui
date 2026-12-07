@@ -65,7 +65,8 @@ class ScanOutput:
                 self.omitted = True
             if self.first_threat is None:
                 self.first_threat = end, line
-        if found or 'WARNING:' in text or 'ERROR' in text or 'Permission denied' in text:
+        if (found or 'WARNING:' in text or 'ERROR' in text or 'Permission denied' in text
+                or text.endswith(('No such file or directory', "Can't open directory.", 'Access denied'))):
             if not found or warning_signature(text):
                 self.issue = True
             if threat:
@@ -162,7 +163,9 @@ class ScanOutput:
                     '検出明細の保存上限に達したため、全件を特定できません。検出なしではありません。\n' + text)
         if cutoff or self.omitted:
             text = 'WARNING: 出力の一部を省略しました。保持できた検出・警告と末尾のログを表示します。\n' + text
-        if self.issue and 'WARNING:' not in text and 'ERROR' not in text and not any(warning_signature(line) for line in text.splitlines()):
+        if (self.issue and 'WARNING:' not in text and 'ERROR' not in text
+                and not any(warning_signature(line) or line.endswith(('No such file or directory',
+                            "Can't open directory.", 'Access denied', 'Permission denied')) for line in text.splitlines())):
             text += '\nWARNING: 保持範囲外にも検査上の警告・エラーがありました。\n'
         if self.error:
             text += '\nWARNING: 検査出力の読取りエラー：' + self.error

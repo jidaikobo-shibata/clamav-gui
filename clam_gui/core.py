@@ -581,6 +581,25 @@ def _exclude_pattern(path):
     return re.escape(os.path.normpath(str(path)))
 
 
+def validate_watch_files(plan, files):
+    from .automation import allowed_file
+    problems = []
+    for path in files:
+        try:
+            Path(path).lstat()
+        except FileNotFoundError:
+            problems.append(f'{path}: 検査開始前に消失（未検査）')
+        except PermissionError:
+            problems.append(f'{path}: Permission denied')
+        except OSError as error:
+            problems.append(f'{path}: 読み取り失敗：{error}')
+        else:
+            if not allowed_file(plan, path):
+                problems.append(f'{path}: 監視対象が変更されたか、検査範囲外です。')
+    if problems:
+        raise ScanFilesChanged('監視対象を検査できませんでした。\n' + '\n'.join(problems))
+
+
 def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None, available=None, wait=False, can_start=None, administrator=False, check_definitions=False):
     plan = target if isinstance(target, Plan) else Plan('フォルダー検査', [Path(target).absolute()], [])
     plan = store.effective_plan(plan)
@@ -593,11 +612,9 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
         raise ValueError('検査対象のメディアが取り外されました。')
     validate_profile(plan)
     if files is not None:
-        from .automation import allowed_file
         if not files or len(files) > 50:
             raise ValueError('監視による検査ファイルは1〜50件で指定してください。')
-        if any(not allowed_file(plan, path) for path in files):
-            raise ScanFilesChanged('監視対象のファイルが消失・変更されたか、検査範囲外です。')
+        validate_watch_files(plan, files)
     binary = executable()
     if not binary:
         raise ValueError('ClamAVが見つかりません。')
@@ -687,6 +704,8 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
             command += ['--exclude-dir=^' + _exclude_pattern(p) + (r'([/\\]|$)' if os.name == 'nt' else r'(/|$)')
                         for p in plan.excluded_dirs]
             command += ['--'] + [str(p) for p in (files if files is not None else plan.targets)]
+            if files is not None:
+                validate_watch_files(plan, files)
             # Drain the pipe while scanning; neither disk output nor memory grows unbounded.
             scan_exit_code = None
             with ScanOutput() as log:
@@ -733,6 +752,10 @@ def scan(target, store, cancel=None, lock_path=None, profile_id=None, files=None
                     if removed or (available is not None and not available()):
                         status = ScanStatus('検査不完了：検査対象のメディアが取り外されました。', ResultKind.INCOMPLETE, has_detection(status, output))
                     if files is not None:
+                        missing = sum(1 for path in set(map(str, files))
+                                      if f'{path}: No such file or directory' in output.splitlines())
+                        if missing:
+                            status += f'\n検査開始後に利用できなくなった対象が{missing}件あります（未検査）。'
                         output += '\n\n--- 監視による検査ファイル ---\n' + '\n'.join(map(str, files))
                 except Exception as error:
                     if process is not None:

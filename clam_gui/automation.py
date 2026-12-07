@@ -96,7 +96,7 @@ class WatchQueue:
         destination[ident] = Pending(path, stamp, self.clock() + self.quiet)
         return True
 
-    def take(self, plans, maximum=50):
+    def take(self, plans, maximum=50, *, missing=None):
         batch = []
         chosen = None
         now = self.clock()
@@ -117,6 +117,13 @@ class WatchQueue:
                 checked += 1
                 stamp = signature(path)
                 if not stamp or not allowed_file(plan, path) or self.completed.get(ident) == stamp:
+                    if not stamp and missing is not None:
+                        try:
+                            Path(path).lstat()
+                        except FileNotFoundError:
+                            missing.setdefault(key, []).append(path)
+                        except OSError:
+                            pass
                     queue.pop(ident, None)
                 elif stamp != item.signature:
                     item.signature, item.due = stamp, now + self.quiet
@@ -301,7 +308,16 @@ class Automation:
             from dataclasses import replace
             key, plan = MEDIA_ID, replace(media_plan(), targets=[medium.path], label='外部メディア検査：' + medium.label)
         else:
-            key, batch = self.queue.take(self.plans)
+            missing = {}
+            key, batch = self.queue.take(self.plans, missing=missing)
+            for missing_key, paths in missing.items():
+                from .core import record_scan_failure
+                missing_plan = self.plans[missing_key]
+                reason = '検査開始前に消失した対象があります（未検査）。\n' + '\n'.join(
+                    f'{path}: 検査開始前に消失（未検査）' for path in paths)
+                status, output = record_scan_failure(self.store, missing_plan, ValueError(reason),
+                                                     missing_key, save=self.history.save)
+                self.finished(missing_key, status, output, missing_plan.label)
             if not batch:
                 return
             plan = self.plans[key]

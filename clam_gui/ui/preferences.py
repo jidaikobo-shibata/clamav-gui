@@ -160,7 +160,7 @@ class PreferencesWindow:
                 values = {key: control.get_active() for key, control in controls.items()}
                 option_arguments(values, supported)
                 limits = {key: spin.get_value_as_int() for key, spin in limit_controls.items()
-                          if key != 'max-files' or spin.get_value_as_int() != engine_limits[key] or limit_values.get(key) is not None}
+                          if key in APP_LIMITS or spin.get_value_as_int() != engine_limits[key] or limit_values.get(key) is not None}
                 limit_arguments(limits, supported)
                 automation = read_automation()
                 validate_automation(automation)

@@ -45,10 +45,10 @@ def arguments(request):
     if not isinstance(settings, dict) or not set(settings) <= BOOL_KEYS or any(type(v) is not bool for v in settings.values()):
         raise ValueError('許可されていない検査オプションです。')
     size_keys = {'max-filesize', 'max-scansize'}
-    if not isinstance(limits, dict) or not size_keys <= set(limits) <= size_keys | {'max-files'}:
+    if not isinstance(limits, dict) or not size_keys <= set(limits) <= size_keys | {'max-files', 'max-scantime'}:
         raise ValueError('サイズ上限の形式が不正です。')
     for key, value in limits.items():
-        if value is not None and (type(value) is not int or not 1 <= value <= (100000 if key == 'max-files' else 2047)):
+        if value is not None and (type(value) is not int or not 1 <= value <= {'max-files': 100000, 'max-scantime': 600}.get(key, 2047)):
             raise ValueError('サイズ上限が不正です。')
     if all(limits[key] is not None for key in size_keys) and limits['max-scansize'] < limits['max-filesize']:
         raise ValueError('展開後の合計上限が小さすぎます。')
@@ -57,7 +57,8 @@ def arguments(request):
         '--heuristic-alerts=yes', '--alert-exceeds-max=yes',
         '--database=/var/lib/clamav']
     args += ['--' + k + '=' + ('yes' if settings[k] else 'no') for k in sorted(settings)]
-    args += [f'--{k}={v}' + ('' if k == 'max-files' else 'M') for k, v in limits.items() if v is not None]
+    args += [f'--{k}={v * 1000 if k == "max-scantime" else v}' + ('M' if k in size_keys else '')
+             for k, v in limits.items() if v is not None]
     args += ['--exclude=^' + re.escape(p) + '$' for p in excludes]
     args += ['--exclude-dir=^' + re.escape(os.path.normpath(p)) + r'(/|$)' for p in [*SPECIAL, *excluded_dirs]]
     return args + ['--', *targets]

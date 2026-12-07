@@ -49,7 +49,7 @@ class PlanLimitTests(unittest.TestCase):
         scanner.chmod(0o700)
         target = self.root/'document'
         target.write_text('test')
-        self.plan.limits = {'max-filesize': 512, 'max-scansize': 1024, 'max-files': 20000}
+        self.plan.limits = {'max-filesize': 512, 'max-scansize': 1024, 'max-files': 20000, 'max-scantime': 180}
         with patch('clam_gui.core.executable', return_value=str(scanner)), patch('clam_gui.core.supported_options', return_value=set(DEFAULTS)|set(LIMITS)):
             for event in (False, True):
                 self.plan.kind = 'watch' if event else 'scheduled'
@@ -58,6 +58,8 @@ class PlanLimitTests(unittest.TestCase):
                 self.assertIn('--max-filesize=512M', output)
                 self.assertIn('--max-scansize=1024M', output)
                 self.assertIn('--max-files=20000', output)
+                self.assertIn('--max-scantime=180000', output)
+                self.assertIn('検査時間の上限: 180 秒', output)
                 self.assertIn('展開ファイル数の上限: 20000 件', output)
                 self.assertIn('1ファイルの上限: 512 MiB', output)
                 self.assertIn('展開後の合計上限: 1024 MiB', output)

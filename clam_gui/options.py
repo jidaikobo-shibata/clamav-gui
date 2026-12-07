@@ -83,13 +83,14 @@ LIMITS = {
     'max-filesize': ('1ファイルの上限', '1つのファイルを検査するサイズの上限です。'),
     'max-scansize': ('展開後の合計上限', '圧縮ファイルなど1つのコンテナーを展開して調べる合計の上限です。'),
     'max-files': ('展開ファイル数の上限', '1つのコンテナー内で検査するファイル数の上限です。'),
+    'max-scantime': ('検査時間の上限', '個々のファイルの検査時間の上限です。'),
 }
 
 
 APP_LIMITS = {'max-filesize': 256, 'max-scansize': 256}
-ENGINE_LIMITS = {'max-filesize': 100, 'max-scansize': 400, 'max-files': 10000}
-LIMIT_MAXIMUMS = {'max-filesize': 2047, 'max-scansize': 2047, 'max-files': 100000}
-LIMIT_UNITS = {'max-filesize': 'MiB', 'max-scansize': 'MiB', 'max-files': '件'}
+ENGINE_LIMITS = {'max-filesize': 100, 'max-scansize': 400, 'max-files': 10000, 'max-scantime': 120}
+LIMIT_MAXIMUMS = {'max-filesize': 2047, 'max-scansize': 2047, 'max-files': 100000, 'max-scantime': 600}
+LIMIT_UNITS = {'max-filesize': 'MiB', 'max-scansize': 'MiB', 'max-files': '件', 'max-scantime': '秒'}
 
 def validate_limits(limits):
     if not isinstance(limits, dict) or not set(APP_LIMITS) <= set(limits) <= set(LIMITS):
@@ -108,7 +109,8 @@ def limit_arguments(limits, supported):
         if value is not None:
             if key not in supported:
                 raise ValueError('このClamAVは「' + LIMITS[key][0] + '」の指定に対応していません。')
-            result.append(f'--{key}={value}' + ('' if key == 'max-files' else 'M'))
+            argument = value * 1000 if key == 'max-scantime' else value
+            result.append(f'--{key}={argument}' + ('M' if key in APP_LIMITS else ''))
     return result
 
 
