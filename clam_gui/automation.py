@@ -265,9 +265,20 @@ class Automation:
         self.queue.rename_digests[new] = digest
         return True
 
-    def file_event(self, key, path):
+    def file_event(self, key, path, *, changes_done=False):
         plan = self.plans.get(key)
-        if plan and not self.queue.put(key, plan, path, changed=True):
+        if not plan:
+            return
+        if changes_done:
+            path = os.path.abspath(path)
+            ident = key, path
+            stamp = self.queue.completed.get(ident)
+            digest = self.queue.rename_digests.get(ident)
+            if (stamp is not None and digest is not None
+                    and ident not in self.queue.pending and ident not in self.queue.deferred
+                    and allowed_file(plan, path) and rename_digest(path, stamp) == digest):
+                return
+        if not self.queue.put(key, plan, path, changed=True):
             self.warn(key, plan, '検査待ちが1000件を超えました。取りこぼし分はフォルダー全体を検査してください。')
 
     def add_media(self, medium, force=False):

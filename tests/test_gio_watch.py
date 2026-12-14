@@ -98,6 +98,31 @@ class GioWatchTests(unittest.TestCase):
                               Gio.FileMonitorEvent.RENAMED, 'watch')
             self.assertEqual(('watch',str(new)) in self.engine.queue.pending, changed)
 
+    def test_late_write_completion_only_reuses_verified_result(self):
+        import os
+        from gi.repository import Gio
+        if not hasattr(os, 'O_NOFOLLOW'):
+            self.skipTest('Descriptor-based verification unavailable')
+        self.engine.configure([('watch', self.plan)], False)
+        self.source.configure([('watch', self.plan)])
+        path = self.folder / 'document'
+        path.write_bytes(b'old')
+        ident = 'watch', str(path)
+        stamp = signature(path)
+        self.engine.queue.completed[ident] = stamp
+        self.engine.queue.rename_digests[ident] = rename_digest(path, stamp)
+        file = Gio.File.new_for_path(str(path))
+        self.source.event(None, file, None, Gio.FileMonitorEvent.CHANGES_DONE_HINT, 'watch')
+        self.assertNotIn(ident, self.engine.queue.pending)
+        self.source.event(None, file, None, Gio.FileMonitorEvent.CHANGED, 'watch')
+        self.assertIn(ident, self.engine.queue.pending)
+        self.engine.queue.pending.clear()
+        self.engine.queue.completed[ident] = stamp
+        self.engine.queue.rename_digests[ident] = rename_digest(path, stamp)
+        path.write_bytes(b'new')
+        self.source.event(None, file, None, Gio.FileMonitorEvent.CHANGES_DONE_HINT, 'watch')
+        self.assertIn(ident, self.engine.queue.pending)
+
     def test_recursive_setup_excludes_subtree_and_does_not_follow_symlink(self):
         (self.folder/'child').mkdir();(self.folder/'excluded').mkdir()
         try:

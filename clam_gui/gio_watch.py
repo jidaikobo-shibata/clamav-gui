@@ -295,7 +295,7 @@ class Observers:
             if plan.watch_recursive:
                 self.enqueue(key, path, True)
         else:
-            self.engine.file_event(key, path)
+            self.engine.file_event(key, path, changes_done=event == Gio.FileMonitorEvent.CHANGES_DONE_HINT)
 
     def remember_mount(self, mount, scan):
         data = removable_mount(mount)
