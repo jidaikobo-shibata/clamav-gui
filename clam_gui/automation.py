@@ -5,7 +5,9 @@ from .execution import ScanAlreadyQueued
 from .results import assess, ScanStatus, ResultKind
 from dataclasses import dataclass
 import datetime
+import hashlib
 import os
+import re
 from pathlib import Path
 from .engine import executable
 import stat
@@ -28,6 +30,30 @@ def signature(path):
         return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) if stat.S_ISREG(info.st_mode) else None
     except OSError:
         return None
+
+
+def rename_digest(path, stamp):
+    # Keep rename-event reads bounded on the monitor thread.
+    limit = 1024 * 1024
+    if stamp is None or stamp[2] > limit or not hasattr(os, 'O_NOFOLLOW'):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            def unchanged():
+                info = os.fstat(stream.fileno())
+                return stat.S_ISREG(info.st_mode) and (
+                    info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) == stamp
+            if not unchanged():
+                return None
+            data = stream.read(limit + 1)
+            if not unchanged():
+                return None
+        if len(data) == stamp[2] and signature(path) == stamp:
+            return hashlib.sha256(data).digest()
+    except OSError:
+        pass
+    return None
 
 
 def allowed_path(plan, path):
@@ -76,6 +102,7 @@ class WatchQueue:
         self.pending = {}
         self.deferred = {}
         self.completed = {}
+        self.rename_digests = {}
 
     def put(self, key, plan, path, *, changed=False, restore=False):
         path = str(Path(os.path.abspath(path)))
@@ -85,6 +112,7 @@ class WatchQueue:
         ident = key, path
         if changed:
             self.completed.pop(ident, None)
+            self.rename_digests.pop(ident, None)
         if self.completed.get(ident) == stamp:
             return True
         destination = self.deferred if ident in self.deferred else self.pending
@@ -139,6 +167,8 @@ class WatchQueue:
         self.deferred = {ident: value for ident, value in self.deferred.items() if ident[0] in keys}
         self.pending = {ident: value for ident, value in self.pending.items() if ident[0] in keys}
         self.completed = {ident: value for ident, value in self.completed.items() if ident[0] in keys}
+        self.rename_digests = {ident: value for ident, value in self.rename_digests.items()
+                               if ident in self.completed}
 
 
 @dataclass
@@ -186,7 +216,10 @@ class Automation:
 
     def configure(self, plans, media_enabled):
         self.history.drain()
-        self.plans = dict(plans)
+        plans = dict(plans)
+        self.queue.rename_digests = {ident: digest for ident, digest in self.queue.rename_digests.items()
+                                     if self.plans.get(ident[0]) == plans.get(ident[0])}
+        self.plans = plans
         self.media_enabled = media_enabled
         self.queue.retain(self.plans)
         if not media_enabled:
@@ -209,10 +242,28 @@ class Automation:
 
     def forget_subtree(self, key, path):
         root = Path(path)
-        for mapping in (self.queue.pending, self.queue.deferred, self.queue.completed):
+        for mapping in (self.queue.pending, self.queue.deferred, self.queue.completed, self.queue.rename_digests):
             for ident in list(mapping):
                 if ident[0] == key and (Path(ident[1]) == root or root in Path(ident[1]).parents):
                     mapping.pop(ident, None)
+
+    def reuse_renamed_file(self, key, old_path, new_path):
+        plan = self.plans.get(key)
+        old = key, old_path
+        new = key, new_path
+        stamp = self.queue.completed.get(old)
+        digest = self.queue.rename_digests.get(old)
+        if (not plan or old == new or stamp is None or digest is None
+                or new_path.lower().endswith(TEMP_SUFFIXES)
+                or any(ident in queue for ident in (old, new) for queue in (self.queue.pending, self.queue.deferred))
+                or not allowed_file(plan, new_path)):
+            return False
+        current = signature(new_path)
+        if current is None or current[:4] != stamp[:4] or rename_digest(new_path, current) != digest:
+            return False
+        self.queue.completed[new] = current
+        self.queue.rename_digests[new] = digest
+        return True
 
     def file_event(self, key, path):
         plan = self.plans.get(key)
@@ -340,6 +391,13 @@ class Automation:
                 retry, status, output = True, '', ''
             except Exception as error:
                 status, output = record_scan_failure(self.store, plan, error, key)
+            digests = {}
+            if batch and not retry and assess(status, output).clean:
+                if re.findall(r'^Scanned files:\s*(\d+)\s*$', output, re.M) == [str(len(batch))]:
+                    for item in batch:
+                        digest = rename_digest(item.path, item.signature)
+                        if digest is not None:
+                            digests[item.path] = digest
             def done():
                 self.next_start = max(self.next_start, self.clock() + self.REST_INTERVAL)
                 self.active, self.active_key, self.active_media = False, None, None
@@ -356,9 +414,14 @@ class Automation:
                             if (signature(item.path) == item.signature and (key, item.path) not in self.queue.pending
                                     and (key, item.path) not in self.queue.deferred):
                                 self.queue.completed[key, item.path] = item.signature
+                                self.queue.rename_digests.pop((key, item.path), None)
+                                if item.path in digests and self.plans.get(key) == plan:
+                                    self.queue.rename_digests[key, item.path] = digests[item.path]
                         # Bound deduplication memory independently of the event queue.
                         while len(self.queue.completed) > 5000:
-                            self.queue.completed.pop(next(iter(self.queue.completed)))
+                            ident = next(iter(self.queue.completed))
+                            self.queue.completed.pop(ident)
+                            self.queue.rename_digests.pop(ident, None)
                     self.finished(key, status, output, plan.label)
                 return False
             self.dispatch(done)

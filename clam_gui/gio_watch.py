@@ -282,7 +282,11 @@ class Observers:
                          Gio.FileMonitorEvent.MOVED_IN):
             return
         if event == Gio.FileMonitorEvent.RENAMED and file.get_path():
+            reused = bool(other and other.get_path() and
+                          self.engine.reuse_renamed_file(key, file.get_path(), other.get_path()))
             self.discard_subtree(key, file.get_path())
+            if reused:
+                return
         target = other if event == Gio.FileMonitorEvent.RENAMED and other else file
         path = target.get_path()
         if not path or not allowed_path(plan, path):

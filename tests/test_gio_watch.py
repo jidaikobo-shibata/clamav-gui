@@ -11,7 +11,7 @@ try:
 except ImportError:
     HAS_GIO = False
 from clam_gui.core import Store, Plan
-from clam_gui.automation import Automation
+from clam_gui.automation import Automation, rename_digest, signature
 
 
 class Volumes:
@@ -75,6 +75,28 @@ class GioWatchTests(unittest.TestCase):
         temporary.rename(self.folder/'new.txt')
         self.wait(lambda:('watch',str(self.folder/'new.txt')) in self.engine.queue.pending)
         self.assertFalse(any(key[1].endswith('.crdownload') for key in self.engine.queue.pending))
+
+    def test_verified_rename_reuses_only_matching_content(self):
+        import os
+        from gi.repository import Gio
+        if not hasattr(os, 'O_NOFOLLOW'):
+            self.skipTest('Descriptor-based verification unavailable')
+        self.engine.configure([('watch',self.plan)],False)
+        self.source.configure([('watch',self.plan)])
+        for changed in (False, True):
+            old = self.folder / f'old-{changed}'
+            new = self.folder / f'new-{changed}'
+            old.write_bytes(b'old')
+            stamp = signature(old)
+            self.engine.queue.completed['watch',str(old)] = stamp
+            self.engine.queue.rename_digests['watch',str(old)] = rename_digest(old, stamp)
+            old.rename(new)
+            if changed:
+                new.write_bytes(b'new')
+                os.utime(new, ns=(stamp[3], stamp[3]))
+            self.source.event(None, Gio.File.new_for_path(str(old)), Gio.File.new_for_path(str(new)),
+                              Gio.FileMonitorEvent.RENAMED, 'watch')
+            self.assertEqual(('watch',str(new)) in self.engine.queue.pending, changed)
 
     def test_recursive_setup_excludes_subtree_and_does_not_follow_symlink(self):
         (self.folder/'child').mkdir();(self.folder/'excluded').mkdir()
